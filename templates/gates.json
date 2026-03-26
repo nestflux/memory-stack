@@ -37,7 +37,7 @@
     {
       "name": "no-git-add-all",
       "tool": "Bash",
-      "pattern": "git\\s+add\\s+(-A|\\.|--all)",
+      "pattern": "git\\s+add\\s+(-A|\\.(\\s|$|\")|--all)",
       "level": "block",
       "message": "git add -A / git add . blocked. Stage specific files by name.",
       "enabled": true
