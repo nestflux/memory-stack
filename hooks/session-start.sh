@@ -1,16 +1,21 @@
 #!/bin/bash
 # Layer 3+4+5: Fires on every Claude Code session start
-# Injects git context + Hindsight behavioral patterns + Obsidian vault check
+# Injects git context + Local Recall patterns + Obsidian vault check
 
-HINDSIGHT_URL="${HINDSIGHT_URL:-http://localhost:8888}"
+RECALL_PY="$HOME/.claude/recall/recall.py"
 
 echo "## Live Context (auto-injected)"
 echo ""
 
 # --- Layer 3: Git context ---
+BRANCH=""
+PROJECT=""
+GIT_CONTEXT=""
 if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+  BRANCH=$(git branch --show-current 2>/dev/null)
+  PROJECT=$(basename "$(git rev-parse --show-toplevel 2>/dev/null)")
   echo "### Git Status"
-  echo "**Branch:** $(git branch --show-current 2>/dev/null)"
+  echo "**Branch:** $BRANCH"
   echo "**Last 5 commits:**"
   git log --oneline -5 2>/dev/null
   echo ""
@@ -26,46 +31,42 @@ if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     tail -10 "$REPO_ROOT/.claude-memory.md"
     echo ""
   fi
+  # Build context string for recall query
+  RECENT_COMMITS=$(git log --oneline -5 2>/dev/null)
+  GIT_CONTEXT="$PROJECT $BRANCH $MODIFIED $RECENT_COMMITS"
 fi
 
-# --- Layer 4: Hindsight recall ---
-RECALL_JSON=$(curl -sf -m 5 -X POST "$HINDSIGHT_URL/v1/default/banks/claude-sessions/memories/recall" \
-  -H 'Content-Type: application/json' \
-  -d '{"query": "behavioral patterns, corrections, and preferences for Claude Code sessions"}' \
-  2>/dev/null)
+# --- Layer 4: Local Recall ---
+if [ -f "$RECALL_PY" ]; then
+  # Build query from project name, branch, and recent git activity
+  QUERY_ARGS=""
+  [ -n "$PROJECT" ] && QUERY_ARGS="$PROJECT"
+  [ -n "$BRANCH" ] && QUERY_ARGS="$QUERY_ARGS $BRANCH"
 
-if [ -n "$RECALL_JSON" ] && [ "$RECALL_JSON" != "null" ]; then
-  PATTERNS=$(echo "$RECALL_JSON" | python3 -c "
-import sys, json
-try:
-    data = json.load(sys.stdin)
-    seen = set()
-    for r in data.get('results', []):
-        t = r.get('text', '')
-        if t and t not in seen:
-            seen.add(t)
-            print(f'- {t}')
-except: pass
-" 2>/dev/null)
+  PATTERNS=""
+  if [ -n "$GIT_CONTEXT" ]; then
+    PATTERNS=$(echo "$GIT_CONTEXT" | python3 "$RECALL_PY" recall $QUERY_ARGS 2>/dev/null)
+  elif [ -n "$QUERY_ARGS" ]; then
+    PATTERNS=$(python3 "$RECALL_PY" recall $QUERY_ARGS 2>/dev/null)
+  fi
 
   if [ -n "$PATTERNS" ]; then
-    echo "### Hindsight Behavioral Patterns"
+    echo "### Recall — Relevant Past Sessions"
     echo "$PATTERNS"
     echo ""
   fi
 fi
 
 # --- Layer 5: Obsidian vault detection ---
-if [ -n "$OBSIDIAN_VAULT" ]; then
+if [ -n "${OBSIDIAN_VAULT:-}" ]; then
   if [ -d "$OBSIDIAN_VAULT" ]; then
     echo "### Obsidian Vault: $OBSIDIAN_VAULT (mounted)"
     echo ""
   else
-    echo "### ⚠ Obsidian vault configured but not found at $OBSIDIAN_VAULT"
+    echo "### Obsidian vault configured but not found at $OBSIDIAN_VAULT"
     echo ""
   fi
 else
-  # Fallback: check shell rc for --add-dir alias
   VAULT_PATH=""
   for RC_FILE in "$HOME/.zshrc" "$HOME/.bashrc"; do
     if [ -f "$RC_FILE" ]; then

@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Memory Stack v1.1.0 — Architecture Guide</title>
+  <style>
+    :root {
+      --navy: #1e3a5f;
+      --navy-light: #2a4f7f;
+      --amber: #d97706;
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface-2: #22262f;
+      --border: #2e3340;
+      --text: #e4e6eb;
+      --text-secondary: #9ca3af;
+      --text-muted: #6b7280;
+      --green: #059669;
+      --red: #dc2626;
+      --blue: #3b82f6;
+      --purple: #8b5cf6;
+      --cyan: #06b6d4;
+      --radius: 8px;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      font-size: 15px;
+    }
+
+    .container {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 40px 24px 80px;
+    }
+
+    /* Header */
+    .header {
+      text-align: center;
+      margin-bottom: 56px;
+      padding: 48px 0 40px;
+      border-bottom: 1px solid var(--border);
+    }
+    .header .badge {
+      display: inline-block;
+      background: var(--navy);
+      color: var(--amber);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      padding: 4px 12px;
+      border-radius: 20px;
+      margin-bottom: 16px;
+    }
+    .header h1 {
+      font-size: 36px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 12px;
+    }
+    .header p {
+      color: var(--text-secondary);
+      font-size: 17px;
+      max-width: 600px;
+      margin: 0 auto;
+    }
+
+    /* Sections */
+    h2 {
+      font-size: 22px;
+      font-weight: 700;
+      margin: 56px 0 16px;
+      padding-bottom: 8px;
+      border-bottom: 2px solid var(--navy);
+      color: var(--text);
+    }
+    h3 {
+      font-size: 17px;
+      font-weight: 600;
+      margin: 32px 0 12px;
+      color: var(--amber);
+    }
+    p { margin: 12px 0; }
+    strong { color: var(--text); }
+
+    /* Cards */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      margin: 16px 0;
+    }
+    .card.highlight {
+      border-left: 3px solid var(--amber);
+    }
+
+    /* Tables */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 14px;
+    }
+    th {
+      background: var(--surface);
+      color: var(--amber);
+      font-weight: 600;
+      text-align: left;
+      padding: 10px 14px;
+      border-bottom: 2px solid var(--border);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface); }
+
+    /* Code */
+    pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.6;
+      margin: 16px 0;
+    }
+    code {
+      font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Consolas, monospace;
+      font-size: 13px;
+    }
+    p code, li code, td code {
+      background: var(--surface-2);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 13px;
+      color: var(--cyan);
+    }
+
+    /* Inline colors */
+    .c-green { color: var(--green); }
+    .c-amber { color: var(--amber); }
+    .c-red { color: var(--red); }
+    .c-blue { color: var(--blue); }
+    .c-purple { color: var(--purple); }
+    .c-cyan { color: var(--cyan); }
+    .c-muted { color: var(--text-muted); }
+
+    /* Layer stack diagram */
+    .layer-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin: 24px 0;
+    }
+    .layer {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      display: grid;
+      grid-template-columns: 36px 1fr;
+      gap: 12px;
+      align-items: start;
+      transition: border-color 0.2s;
+    }
+    .layer:hover { border-color: var(--navy-light); }
+    .layer-num {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 14px;
+      flex-shrink: 0;
+    }
+    .layer-num.l1 { background: var(--navy); color: var(--amber); }
+    .layer-num.l2 { background: #1e4d3a; color: #34d399; }
+    .layer-num.l3 { background: #3b1e5f; color: #c084fc; }
+    .layer-num.l4 { background: #5f3a1e; color: #fbbf24; }
+    .layer-num.l5 { background: #1e3a5f; color: #60a5fa; }
+    .layer-num.lg { background: #5f1e1e; color: #f87171; }
+    .layer-title { font-weight: 600; margin-bottom: 4px; }
+    .layer-meta { font-size: 13px; color: var(--text-secondary); }
+
+    /* Flow diagram */
+    .flow {
+      border-left: 2px solid var(--navy);
+      margin: 24px 0 24px 18px;
+      padding-left: 24px;
+    }
+    .flow-step {
+      position: relative;
+      margin-bottom: 20px;
+    }
+    .flow-step::before {
+      content: '';
+      position: absolute;
+      left: -29px;
+      top: 8px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--amber);
+    }
+    .flow-step .step-label {
+      font-weight: 600;
+      font-size: 14px;
+      color: var(--amber);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 4px;
+    }
+    .flow-step .step-content {
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+    .flow-step .step-content ul {
+      list-style: none;
+      padding: 0;
+      margin-top: 6px;
+    }
+    .flow-step .step-content li {
+      padding: 2px 0 2px 16px;
+      position: relative;
+    }
+    .flow-step .step-content li::before {
+      content: '├─';
+      position: absolute;
+      left: 0;
+      color: var(--text-muted);
+      font-family: monospace;
+      font-size: 12px;
+    }
+    .flow-step .step-content li:last-child::before {
+      content: '└─';
+    }
+
+    /* Survive matrix */
+    .check { color: var(--green); }
+    .cross { color: var(--red); }
+    .reload { color: var(--amber); }
+
+    /* File tree */
+    .file-tree {
+      font-family: 'JetBrains Mono', 'Fira Code', monospace;
+      font-size: 13px;
+      line-height: 1.8;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      margin: 16px 0;
+    }
+    .file-tree .dir { color: var(--blue); }
+    .file-tree .file { color: var(--text-secondary); }
+    .file-tree .comment { color: var(--text-muted); font-style: italic; }
+
+    /* JSON block */
+    .json-key { color: var(--cyan); }
+    .json-string { color: var(--green); }
+    .json-bracket { color: var(--text-muted); }
+
+    /* Responsive */
+    @media (max-width: 640px) {
+      .container { padding: 24px 16px 60px; }
+      .header h1 { font-size: 28px; }
+      table { font-size: 13px; }
+      th, td { padding: 8px 10px; }
+      pre { padding: 14px; font-size: 12px; }
+    }
+
+    /* Lists */
+    ul, ol {
+      margin: 8px 0 8px 20px;
+    }
+    li {
+      margin: 4px 0;
+      color: var(--text-secondary);
+    }
+
+    /* Separator */
+    hr {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 48px 0;
+    }
+
+    /* Footer */
+    .footer {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 13px;
+      padding-top: 40px;
+      border-top: 1px solid var(--border);
+      margin-top: 56px;
+    }
+  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+</head>
+<body>
+  <div class="container">
+
+    <!-- Header -->
+    <div class="header">
+      <div class="badge">v1.1.0</div>
+      <h1>Memory Stack</h1>
+      <p>A 5-layer memory architecture for Claude Code. Persistent state, behavioral learning, crash recovery, and action enforcement — all local, no external dependencies.</p>
+    </div>
+
+    <!-- Problem -->
+    <h2>The Problem</h2>
+    <p>Out of the box, Claude Code starts every conversation <strong>blank</strong>. No memory of what you worked on yesterday, what mistakes were made, or where you left off.</p>
+
+    <div class="card highlight">
+      <p><strong>Without this system:</strong></p>
+      <ul>
+        <li>Every session starts cold — you re-explain context</li>
+        <li>Mistakes repeat because corrections aren't persisted</li>
+        <li>Mid-session crashes lose all progress context</li>
+        <li>No enforcement of "never do X" rules — only suggestions</li>
+      </ul>
+    </div>
+
+    <div class="card highlight" style="border-left-color: var(--green);">
+      <p><strong>With this system:</strong></p>
+      <ul>
+        <li>Sessions resume exactly where they left off</li>
+        <li>Past lessons surface automatically when relevant</li>
+        <li>Crash recovery is built in (<code>primer.md</code> always has the latest state)</li>
+        <li>Known-bad actions are physically blocked before execution</li>
+      </ul>
+    </div>
+
+    <!-- The 5 Layers -->
+    <h2>The 5 Layers</h2>
+
+    <div class="layer-stack">
+      <div class="layer">
+        <div class="layer-num l1">1</div>
+        <div>
+          <div class="layer-title">CLAUDE.md — Permanent Rules</div>
+          <div class="layer-meta">
+            <code>~/.claude/CLAUDE.md</code> + project <code>CLAUDE.md</code><br>
+            <strong>Loads:</strong> automatically, every session<br>
+            <strong>Contains:</strong> preferences, agent behavior, recall rules, self-learning directives<br>
+            <strong>Updated:</strong> manually by the user
+          </div>
+        </div>
+      </div>
+
+      <div class="layer">
+        <div class="layer-num l2">2</div>
+        <div>
+          <div class="layer-title">primer.md — Session State</div>
+          <div class="layer-meta">
+            <code>~/.claude/primer.md</code><br>
+            <strong>Loads:</strong> automatically (imported by CLAUDE.md via <code>@primer.md</code>)<br>
+            <strong>Contains:</strong> active project, current task, completed work, exact next step, blockers<br>
+            <strong>Updated:</strong> automatically after every completed task<br>
+            <strong>Survives:</strong> crashes, compaction, session end
+          </div>
+        </div>
+      </div>
+
+      <div class="layer">
+        <div class="layer-num l3">3</div>
+        <div>
+          <div class="layer-title">Git Context — Live Codebase State</div>
+          <div class="layer-meta">
+            Injected by <code>session-start.sh</code> hook<br>
+            <strong>Contains:</strong> branch, last 5 commits, modified files<br>
+            <strong>Updated:</strong> fresh every session start<br>
+            <strong>Re-injected:</strong> by <code>post-compact.sh</code> after context compaction
+          </div>
+        </div>
+      </div>
+
+      <div class="layer">
+        <div class="layer-num l4">4</div>
+        <div>
+          <div class="layer-title">Local Recall — Behavioral Memory</div>
+          <div class="layer-meta">
+            <code>~/.claude/recall/sessions.json</code><br>
+            <strong>Contains:</strong> past session summaries with LLM-enriched themes, concepts, and aliases<br>
+            <strong>Written by:</strong> Claude Code (enriched payload) + session-end hook (file I/O)<br>
+            <strong>Queried by:</strong> weighted keyword + theme + concept + alias scoring at session start
+          </div>
+        </div>
+      </div>
+
+      <div class="layer">
+        <div class="layer-num l5">5</div>
+        <div>
+          <div class="layer-title">Obsidian Vault — Knowledge Base</div>
+          <div class="layer-meta">
+            Mounted via <code>--add-dir</code> flag or <code>OBSIDIAN_VAULT</code> env var<br>
+            <strong>Contains:</strong> user's personal notes, references, documentation<br>
+            <strong>Updated:</strong> manually by the user
+          </div>
+        </div>
+      </div>
+
+      <div class="layer">
+        <div class="layer-num lg">G</div>
+        <div>
+          <div class="layer-title">Gates — Pre-Action Blocker</div>
+          <div class="layer-meta">
+            <code>~/.claude/gates.json</code> (global) + <code>.claude/gates.json</code> (project)<br>
+            <strong>Checked:</strong> before every tool call via <code>pre-action-gate.sh</code><br>
+            <strong>Levels:</strong> <span class="c-red">block</span> (prevents execution) or <span class="c-amber">warn</span> (stderr warning)<br>
+            <strong>Auto-learning:</strong> same mistake 3x in <code>lessons.md</code> → auto-promotes to warning gate
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Session Flow -->
+    <h2>How a Session Flows</h2>
+
+    <div class="flow">
+      <div class="flow-step">
+        <div class="step-label">1. Session Opens</div>
+        <div class="step-content">
+          <ul>
+            <li><span class="c-blue">CLAUDE.md</span> loads — rules, preferences, recall instructions</li>
+            <li><span class="c-green">primer.md</span> loads — "you were working on X, next step is Y"</li>
+            <li><span class="c-purple">session-start.sh</span> fires — injects git context, runs recall query, detects vault</li>
+          </ul>
+          <p style="margin-top: 8px; color: var(--amber); font-size: 13px;">Claude sees ALL of this before the user types a single word.</p>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-label">2. User Works</div>
+        <div class="step-content">
+          <ul>
+            <li>Before each task: <code>primer.md</code> "Currently Working On" updates</li>
+            <li>On each tool call: <code>pre-action-gate.sh</code> checks gates — blocked or allowed</li>
+            <li>After each task: <code>primer.md</code> rewrites with latest state</li>
+            <li>On correction: lesson added to <code>tasks/lessons.md</code></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-label">3. Context Compacts (if needed)</div>
+        <div class="step-content">
+          <ul>
+            <li><code>post-compact.sh</code> fires — re-injects git context and recall patterns</li>
+            <li>Active gates reminded to Claude</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-label">4. Session Ends</div>
+        <div class="step-content">
+          <ul>
+            <li>Claude Code writes enriched <code>pending-retain.json</code> (themes, concepts, aliases)</li>
+            <li><code>session-end.sh</code> stores entry in <code>sessions.json</code></li>
+            <li>Failure tracker scans <code>lessons.md</code> — 3x same mistake → auto-gate</li>
+            <li>Gate log cleared for next session</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hybrid Recall Deep Dive -->
+    <h2>Layer 4: The Hybrid Recall System</h2>
+
+    <p>This is the novel part. Traditional approaches use an LLM at <strong>query time</strong> (expensive, needs API credits). We use the LLM at <strong>write time</strong> instead — Claude Code is already running when the session ends, so generating enriched metadata costs nothing extra.</p>
+
+    <h3>At Write Time (Session End)</h3>
+    <p>Claude Code generates themes, concepts, and — critically — <strong>aliases</strong>. Aliases bridge vocabulary gaps. If you fixed a "subscription check" bug, Claude also writes aliases like <span class="c-cyan">"billing"</span>, <span class="c-cyan">"payment"</span>, <span class="c-cyan">"plan gating"</span>, <span class="c-cyan">"premium"</span>. A future session about "billing issues" will match this session even though "billing" never appeared in the original work.</p>
+
+    <h3>At Read Time (Session Start)</h3>
+    <p>A Python script does fast weighted keyword matching — no LLM needed:</p>
+
+    <table>
+      <thead>
+        <tr><th>Field</th><th>Weight</th><th>Why</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><span class="c-amber">Themes</span></td><td>2.0x</td><td>Broad intent matching ("bug fix", "deployment")</td></tr>
+        <tr><td><span class="c-purple">Concepts</span></td><td>1.5x</td><td>Specific technical matching ("Supabase RLS")</td></tr>
+        <tr><td><span class="c-cyan">Aliases</span></td><td>1.5x</td><td>Vocabulary bridging ("billing" → "subscription")</td></tr>
+        <tr><td><span class="c-blue">Keywords</span></td><td>1.0x</td><td>Exact term matching (file names, functions)</td></tr>
+        <tr><td><span class="c-muted">Summary</span></td><td>0.5x</td><td>Fallback broad matching</td></tr>
+      </tbody>
+    </table>
+
+    <p>Plus: <strong>recency boost</strong> (recent sessions rank higher) and <strong>lesson bonus</strong> (sessions with corrections are more valuable).</p>
+
+    <div class="card highlight" style="border-left-color: var(--green);">
+      <p><strong>Result:</strong> Near-semantic-search quality with zero runtime LLM cost.</p>
+    </div>
+
+    <h3>Enriched Session Entry Format</h3>
+    <pre><code><span class="json-bracket">{</span>
+  <span class="json-key">"project"</span>: <span class="json-string">"Woodhouse"</span>,
+  <span class="json-key">"branch"</span>: <span class="json-string">"main"</span>,
+  <span class="json-key">"summary"</span>: <span class="json-string">"Fixed JSearch employment type mapping, added Discover Jobs button"</span>,
+  <span class="json-key">"themes"</span>: [<span class="json-string">"bug fix"</span>, <span class="json-string">"feature"</span>, <span class="json-string">"API integration"</span>, <span class="json-string">"job discovery"</span>],
+  <span class="json-key">"concepts"</span>: [<span class="json-string">"JSearch API"</span>, <span class="json-string">"employment types"</span>, <span class="json-string">"Edge Functions"</span>],
+  <span class="json-key">"aliases"</span>: [<span class="json-string">"job search"</span>, <span class="json-string">"rapid api"</span>, <span class="json-string">"FULLTIME"</span>, <span class="json-string">"search trigger"</span>],
+  <span class="json-key">"lessons"</span>: [<span class="json-string">"JSearch expects FULLTIME not full_time"</span>],
+  <span class="json-key">"files_touched"</span>: [<span class="json-string">"discovery.ts"</span>, <span class="json-string">"jobs.ts"</span>, <span class="json-string">"jobs/page.tsx"</span>],
+  <span class="json-key">"keywords"</span>: [<span class="json-string">"jsearch"</span>, <span class="json-string">"discovery"</span>, <span class="json-string">"employment"</span>, <span class="json-string">"mapping"</span>]
+<span class="json-bracket">}</span></code></pre>
+
+    <!-- Gates Deep Dive -->
+    <h2>The Gates System</h2>
+
+    <p>Gates are pre-action blockers that <strong>physically prevent</strong> tool execution. They operate at the hook level — before Claude Code's tool call reaches the system.</p>
+
+    <h3>Two Gate Files</h3>
+    <ul>
+      <li><code>~/.claude/gates.json</code> — <strong>global gates</strong> (apply to all projects)</li>
+      <li><code>.claude/gates.json</code> — <strong>project gates</strong> (apply to that repo only)</li>
+    </ul>
+
+    <h3>Gate Anatomy</h3>
+    <pre><code><span class="json-bracket">{</span>
+  <span class="json-key">"name"</span>: <span class="json-string">"no-force-push"</span>,
+  <span class="json-key">"tool"</span>: <span class="json-string">"Bash"</span>,
+  <span class="json-key">"pattern"</span>: <span class="json-string">"push.*--force"</span>,
+  <span class="json-key">"level"</span>: <span class="json-string">"block"</span>,
+  <span class="json-key">"message"</span>: <span class="json-string">"Force push is blocked. Use --force-with-lease."</span>,
+  <span class="json-key">"enabled"</span>: true
+<span class="json-bracket">}</span></code></pre>
+
+    <h3>Auto-Promotion</h3>
+    <p>If <code>tasks/lessons.md</code> records the same mistake <strong>3+ times</strong>, the failure tracker in <code>session-end.sh</code> automatically creates a warning gate. Claude learns from corrections without manual gate management.</p>
+
+    <!-- Survival Matrix -->
+    <h2>What Survives What</h2>
+
+    <table>
+      <thead>
+        <tr><th>Event</th><th>Layers 1-2</th><th>Layer 3 (Git)</th><th>Layer 4 (Recall)</th><th>Layer 5 (Vault)</th><th>Gates</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>New session</td>
+          <td><span class="check">✅ Loaded</span></td>
+          <td><span class="check">✅ Fresh</span></td>
+          <td><span class="check">✅ Queried</span></td>
+          <td><span class="check">✅ Mounted</span></td>
+          <td><span class="check">✅ Active</span></td>
+        </tr>
+        <tr>
+          <td>Context compact</td>
+          <td><span class="check">✅ System prompt</span></td>
+          <td><span class="reload">🔄 Re-injected</span></td>
+          <td><span class="reload">🔄 Re-injected</span></td>
+          <td><span class="check">✅ System prompt</span></td>
+          <td><span class="check">✅ Active</span></td>
+        </tr>
+        <tr>
+          <td>Terminal crash</td>
+          <td><span class="check">✅ primer.md</span></td>
+          <td><span class="cross">❌ Lost</span></td>
+          <td><span class="check">✅ On disk</span></td>
+          <td><span class="check">✅ On disk</span></td>
+          <td><span class="check">✅ On disk</span></td>
+        </tr>
+        <tr>
+          <td>Session end</td>
+          <td><span class="check">✅ Safe</span></td>
+          <td><span class="check">✅ Safe</span></td>
+          <td><span class="check">✅ New entry</span></td>
+          <td><span class="check">✅ Safe</span></td>
+          <td><span class="check">✅ Active</span></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- File Map -->
+    <h2>File Map</h2>
+
+    <div class="file-tree">
+      <span class="dir">~/.claude/</span><br>
+      ├── CLAUDE.md <span class="comment"># Layer 1: global rules + recall instructions</span><br>
+      ├── primer.md <span class="comment"># Layer 2: live session state (auto-rewrites)</span><br>
+      ├── settings.json <span class="comment"># Hook configuration</span><br>
+      ├── gates.json <span class="comment"># Global pre-action gates</span><br>
+      ├── gate-log.json <span class="comment"># Gate activation log (cleared per session)</span><br>
+      ├── failures.json <span class="comment"># Repeated mistake tracker</span><br>
+      ├── memory-stack.version <span class="comment"># Installed version (1.1.0)</span><br>
+      ├── <span class="dir">hooks/</span><br>
+      │   ├── session-start.sh <span class="comment"># Layers 3+4+5</span><br>
+      │   ├── session-end.sh <span class="comment"># Layer 4 + failure tracking</span><br>
+      │   ├── post-compact.sh <span class="comment"># Re-inject after compaction</span><br>
+      │   └── pre-action-gate.sh <span class="comment"># Gate enforcement</span><br>
+      ├── <span class="dir">recall/</span><br>
+      │   ├── recall.py <span class="comment"># Recall engine: retain, recall, stats</span><br>
+      │   ├── sessions.json <span class="comment"># Session store (max 200)</span><br>
+      │   └── pending-retain.json <span class="comment"># Enriched payload (written by Claude)</span><br>
+      └── <span class="dir">projects/</span><br>
+      &nbsp;&nbsp;&nbsp;&nbsp;└── <span class="dir">&lt;project-hash&gt;/</span><br>
+      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└── <span class="dir">memory/</span>MEMORY.md <span class="comment"># Project-specific memory</span><br>
+      <br>
+      <span class="dir">&lt;project-root&gt;/</span><br>
+      ├── CLAUDE.md <span class="comment"># Project-level rules (stack, constraints)</span><br>
+      └── <span class="dir">.claude/</span><br>
+      &nbsp;&nbsp;&nbsp;&nbsp;└── gates.json <span class="comment"># Project-level gates (optional)</span>
+    </div>
+
+    <!-- Requirements -->
+    <h2>Requirements</h2>
+    <ul>
+      <li>Claude Code (any version with hooks support)</li>
+      <li>Python 3 (for <code>recall.py</code> and gate checking)</li>
+      <li>Git (for Layer 3 context injection)</li>
+      <li><strong>No Docker. No external APIs. No additional API keys.</strong></li>
+    </ul>
+
+    <!-- Footer -->
+    <div class="footer">
+      Memory Stack v1.1.0 &middot; Built for Claude Code &middot; All local, zero dependencies
+    </div>
+
+  </div>
+</body>
+</html>

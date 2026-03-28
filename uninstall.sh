@@ -8,6 +8,7 @@ set -euo pipefail
 
 CLAUDE_DIR="$HOME/.claude"
 HOOKS_DIR="$CLAUDE_DIR/hooks"
+RECALL_DIR="$CLAUDE_DIR/recall"
 SKILLS_DIR="$CLAUDE_DIR/skills/memory-stack"
 
 # Colors
@@ -29,6 +30,7 @@ echo ""
 echo "This will remove:"
 echo "  - Hook scripts from ~/.claude/hooks/"
 echo "  - Hooks config from settings.json"
+echo "  - Recall engine from ~/.claude/recall/"
 echo "  - Skill from ~/.claude/skills/memory-stack/"
 echo "  - gate-log.json, failures.json, memory-stack.version"
 echo ""
@@ -36,6 +38,7 @@ echo "This will PRESERVE:"
 echo "  - CLAUDE.md (your rules)"
 echo "  - primer.md (your session state)"
 echo "  - gates.json (your custom gates)"
+echo "  - recall/sessions.json (your session history)"
 echo "  - backups/ (your safety net)"
 echo ""
 echo -e "${BOLD}Continue? (yes/no)${NC}"
@@ -65,6 +68,30 @@ done
 if [ -d "$HOOKS_DIR" ] && [ -z "$(ls -A "$HOOKS_DIR" 2>/dev/null)" ]; then
 	rmdir "$HOOKS_DIR"
 	info "Removed empty hooks directory"
+fi
+
+# ============================================================================
+# Remove recall engine (preserve sessions.json)
+# ============================================================================
+if [ -f "$RECALL_DIR/recall.py" ]; then
+	rm "$RECALL_DIR/recall.py"
+	info "Removed recall.py"
+	((REMOVED++))
+fi
+
+if [ -f "$RECALL_DIR/pending-retain.json" ]; then
+	rm "$RECALL_DIR/pending-retain.json"
+	info "Removed pending-retain.json"
+	((REMOVED++))
+fi
+
+if [ -f "$RECALL_DIR/sessions.json" ]; then
+	SESSION_COUNT=$(python3 -c "
+import json
+with open('$RECALL_DIR/sessions.json') as f:
+    print(len(json.load(f).get('sessions', [])))
+" 2>/dev/null || echo "?")
+	warn "Preserved sessions.json ($SESSION_COUNT sessions)"
 fi
 
 # ============================================================================
@@ -120,11 +147,12 @@ echo ""
 echo -e "${BOLD}Uninstall complete.${NC} Removed $REMOVED items."
 echo ""
 echo "Preserved:"
-[ -f "$CLAUDE_DIR/CLAUDE.md" ]    && echo "  - $CLAUDE_DIR/CLAUDE.md"
-[ -f "$CLAUDE_DIR/primer.md" ]    && echo "  - $CLAUDE_DIR/primer.md"
-[ -f "$CLAUDE_DIR/gates.json" ]   && echo "  - $CLAUDE_DIR/gates.json"
-[ -f "$CLAUDE_DIR/settings.json" ] && echo "  - $CLAUDE_DIR/settings.json (hooks removed, other config preserved)"
-[ -d "$CLAUDE_DIR/backups" ]      && echo "  - $CLAUDE_DIR/backups/"
+[ -f "$CLAUDE_DIR/CLAUDE.md" ]          && echo "  - $CLAUDE_DIR/CLAUDE.md"
+[ -f "$CLAUDE_DIR/primer.md" ]          && echo "  - $CLAUDE_DIR/primer.md"
+[ -f "$CLAUDE_DIR/gates.json" ]         && echo "  - $CLAUDE_DIR/gates.json"
+[ -f "$RECALL_DIR/sessions.json" ]      && echo "  - $RECALL_DIR/sessions.json (session history)"
+[ -f "$CLAUDE_DIR/settings.json" ]      && echo "  - $CLAUDE_DIR/settings.json (hooks removed, other config preserved)"
+[ -d "$CLAUDE_DIR/backups" ]            && echo "  - $CLAUDE_DIR/backups/"
 echo ""
 echo "To fully remove everything: rm -rf ~/.claude/"
 echo "(This deletes ALL Claude Code config, not just memory-stack)"

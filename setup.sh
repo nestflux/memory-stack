@@ -2,13 +2,15 @@
 set -euo pipefail
 
 # ============================================================================
-# Memory Stack Installer v1.0.0
+# Memory Stack Installer v1.1.0
 # A 5-layer memory architecture for Claude Code
+# Hybrid recall: LLM-enriched at write time, fast keyword matching at read time
 # ============================================================================
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 CLAUDE_DIR="$HOME/.claude"
 HOOKS_DIR="$CLAUDE_DIR/hooks"
+RECALL_DIR="$CLAUDE_DIR/recall"
 SKILLS_DIR="$CLAUDE_DIR/skills/memory-stack"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -51,6 +53,13 @@ case "$SHELL_NAME" in
 esac
 info "Shell: $SHELL_NAME ($SHELL_RC)"
 
+# Check Python 3
+if ! command -v python3 &>/dev/null; then
+	err "Python 3 is required but not found. Install Python 3 and re-run."
+	exit 1
+fi
+info "Python 3: $(python3 --version 2>&1)"
+
 # Check if this is a fresh install or update
 IS_UPDATE=false
 if [ -f "$CLAUDE_DIR/memory-stack.version" ]; then
@@ -66,7 +75,7 @@ else
 fi
 
 # ============================================================================
-# Step 1: Backup existing files (Improvement #7)
+# Step 1: Backup existing files
 # ============================================================================
 step "Backing up existing files"
 
@@ -98,6 +107,13 @@ if [ -d "$HOOKS_DIR" ]; then
 	done
 fi
 
+# Backup recall
+if [ -f "$RECALL_DIR/sessions.json" ]; then
+	mkdir -p "$BACKUP_DIR/recall"
+	cp "$RECALL_DIR/sessions.json" "$BACKUP_DIR/recall/"
+	((BACKED_UP++))
+fi
+
 if [ "$BACKED_UP" -gt 0 ]; then
 	info "Backed up $BACKED_UP files to $BACKUP_DIR"
 	echo "    To restore: cp $BACKUP_DIR/* $CLAUDE_DIR/"
@@ -112,6 +128,7 @@ step "Creating directories"
 
 mkdir -p "$CLAUDE_DIR"
 mkdir -p "$HOOKS_DIR"
+mkdir -p "$RECALL_DIR"
 mkdir -p "$SKILLS_DIR"
 info "Directories ready"
 
@@ -132,7 +149,34 @@ for HOOK in session-start.sh session-end.sh post-compact.sh pre-action-gate.sh; 
 done
 
 # ============================================================================
-# Step 4: Install skill
+# Step 4: Install recall engine
+# ============================================================================
+step "Installing recall engine"
+
+if [ -f "$SCRIPT_DIR/recall/recall.py" ]; then
+	cp "$SCRIPT_DIR/recall/recall.py" "$RECALL_DIR/recall.py"
+	chmod +x "$RECALL_DIR/recall.py"
+	info "Installed recall.py"
+else
+	err "Missing: $SCRIPT_DIR/recall/recall.py"
+	exit 1
+fi
+
+# Create sessions.json if it doesn't exist (preserve existing sessions)
+if [ ! -f "$RECALL_DIR/sessions.json" ]; then
+	echo '{"sessions":[]}' > "$RECALL_DIR/sessions.json"
+	info "Created empty sessions.json"
+else
+	SESSION_COUNT=$(python3 -c "
+import json
+with open('$RECALL_DIR/sessions.json') as f:
+    print(len(json.load(f).get('sessions', [])))
+" 2>/dev/null || echo "?")
+	info "sessions.json exists with $SESSION_COUNT sessions (preserved)"
+fi
+
+# ============================================================================
+# Step 5: Install skill
 # ============================================================================
 step "Installing skill"
 
@@ -145,7 +189,7 @@ else
 fi
 
 # ============================================================================
-# Step 5: Install gates.json (only if doesn't exist -- never overwrite custom gates)
+# Step 6: Install gates.json (only if doesn't exist -- never overwrite custom gates)
 # ============================================================================
 step "Configuring gates"
 
@@ -162,7 +206,7 @@ with open('$CLAUDE_DIR/gates.json') as f:
 fi
 
 # ============================================================================
-# Step 6: Create/update CLAUDE.md (merge, don't replace)
+# Step 7: Create/update CLAUDE.md (merge, don't replace)
 # ============================================================================
 step "Configuring CLAUDE.md"
 
@@ -188,11 +232,14 @@ else
 		MISSING_SECTIONS="${MISSING_SECTIONS}self_learning,"
 	fi
 
+	if ! grep -q 'RECALL' "$CLAUDE_MD"; then
+		MISSING_SECTIONS="${MISSING_SECTIONS}recall,"
+	fi
+
 	if [ -n "$MISSING_SECTIONS" ]; then
 		warn "CLAUDE.md exists but missing: $MISSING_SECTIONS"
 
 		if echo "$MISSING_SECTIONS" | grep -q "currently_working_on"; then
-			# Add the "Currently Working On" rule to AGENT RULES section
 			if grep -q "AGENT RULES" "$CLAUDE_MD"; then
 				python3 -c "
 import re
@@ -200,9 +247,7 @@ with open('$CLAUDE_MD') as f:
     content = f.read()
 
 rule = '- Before starting any task, update the \"Currently Working On\" field in primer.md. This survives crashes.'
-# Find the AGENT RULES section and add the rule after the first bullet
 if 'Currently Working On' not in content:
-    # Insert after the first line of AGENT RULES
     content = content.replace(
         '# AGENT RULES\n- Read primer.md before doing anything else',
         '# AGENT RULES\n- Read primer.md before doing anything else\n' + rule
@@ -215,7 +260,6 @@ if 'Currently Working On' not in content:
 		fi
 
 		if echo "$MISSING_SECTIONS" | grep -q "primer_import"; then
-			# Prepend @primer.md
 			python3 -c "
 with open('$CLAUDE_MD') as f:
     content = f.read()
@@ -238,13 +282,38 @@ if not content.startswith('@primer.md'):
 SELFLEARN
 			info "Added SELF-LEARNING section"
 		fi
+
+		if echo "$MISSING_SECTIONS" | grep -q "recall"; then
+			cat >> "$CLAUDE_MD" << 'RECALL_SECTION'
+
+# RECALL — Session Memory (Layer 4)
+- Before a session ends (or when asked to close), write an enriched recall payload to `~/.claude/recall/pending-retain.json` using this exact JSON format:
+  ```json
+  {
+    "project": "project name",
+    "branch": "git branch",
+    "summary": "1-2 sentence summary of what was accomplished this session",
+    "themes": ["broad categories: bug fix, feature, refactor, deployment, debugging, API integration, ..."],
+    "concepts": ["specific technical items: Supabase RLS, Zod validation, JSearch API, Edge Functions, ..."],
+    "aliases": ["synonyms and related terms a future query might use: billing=subscription, auth=login, parse=extract, ..."],
+    "lessons": ["any corrections or mistakes from this session"],
+    "files_touched": ["list of key files modified"],
+    "keywords": ["additional terms not covered above"]
+  }
+  ```
+- The session-end hook reads this file automatically. Generate 5-10 themes, 5-15 concepts, and 10-20 aliases.
+- Aliases are critical — they bridge vocabulary gaps. If you fixed a "subscription" bug, add aliases like "billing", "plan", "payment", "premium", "gating".
+- This costs nothing (you're already running) and makes future session recall dramatically better.
+RECALL_SECTION
+			info "Added RECALL section"
+		fi
 	else
 		info "CLAUDE.md is complete (preserved)"
 	fi
 fi
 
 # ============================================================================
-# Step 7: Create primer.md (only if doesn't exist)
+# Step 8: Create primer.md (only if doesn't exist)
 # ============================================================================
 step "Configuring primer.md"
 
@@ -254,13 +323,11 @@ if [ ! -f "$PRIMER_MD" ]; then
 	cp "$SCRIPT_DIR/templates/primer.md" "$PRIMER_MD"
 	info "Created primer.md from template"
 else
-	# Check if "Currently Working On" section exists (Improvement #3)
 	if ! grep -q "Currently Working On" "$PRIMER_MD"; then
 		python3 -c "
 with open('$PRIMER_MD') as f:
     content = f.read()
 
-# Insert 'Currently Working On' section after the first heading
 lines = content.split('\n')
 new_lines = []
 inserted = False
@@ -283,7 +350,7 @@ if inserted:
 fi
 
 # ============================================================================
-# Step 8: Create failures.json and gate-log.json (only if don't exist)
+# Step 9: Create failures.json and gate-log.json (only if don't exist)
 # ============================================================================
 step "Configuring trackers"
 
@@ -302,7 +369,7 @@ else
 fi
 
 # ============================================================================
-# Step 9: Write version file (Improvement #6)
+# Step 10: Write version file
 # ============================================================================
 step "Writing version"
 
@@ -310,7 +377,7 @@ echo "$VERSION" > "$CLAUDE_DIR/memory-stack.version"
 info "Version set to $VERSION"
 
 # ============================================================================
-# Step 10: Merge hooks into settings.json (read-modify-write)
+# Step 11: Merge hooks into settings.json (read-modify-write)
 # ============================================================================
 step "Configuring settings.json"
 
@@ -387,7 +454,7 @@ PYMERGE
 info "settings.json updated"
 
 # ============================================================================
-# Step 11: Obsidian vault (optional)
+# Step 12: Obsidian vault (optional)
 # ============================================================================
 step "Obsidian Vault (optional)"
 
@@ -443,65 +510,6 @@ if [ -z "$OBSIDIAN_PATH" ]; then
 fi
 
 # ============================================================================
-# Step 12: Hindsight (optional)
-# ============================================================================
-step "Hindsight (optional)"
-
-HINDSIGHT_STATUS="skipped"
-
-# Check if Docker is available
-if command -v docker &>/dev/null; then
-	# Check if hindsight container exists
-	if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q "hindsight"; then
-		if docker ps --format '{{.Names}}' 2>/dev/null | grep -q "hindsight"; then
-			info "Hindsight container is running"
-			HINDSIGHT_STATUS="running"
-		else
-			warn "Hindsight container exists but is stopped"
-			HINDSIGHT_STATUS="stopped"
-		fi
-	else
-		echo ""
-		echo -e "${BOLD}Do you want to set up Hindsight? (requires Docker + Anthropic API key)${NC}"
-		echo "Enter 'yes' to set up, or press Enter to skip:"
-		read -r HINDSIGHT_INPUT
-
-		if [ "$HINDSIGHT_INPUT" = "yes" ]; then
-			if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-				warn "ANTHROPIC_API_KEY not set. Set it first, then re-run setup."
-				echo "    export ANTHROPIC_API_KEY='your-key-here'"
-				HINDSIGHT_STATUS="needs-key"
-			else
-				echo "Starting Hindsight container..."
-				docker run -d \
-					--name hindsight \
-					-p 8888:8888 \
-					-e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
-					ghcr.io/anthropics/hindsight:latest 2>/dev/null && \
-					info "Hindsight container started" && \
-					HINDSIGHT_STATUS="running" || \
-					err "Failed to start Hindsight container"
-
-				# Create memory bank
-				if [ "$HINDSIGHT_STATUS" = "running" ]; then
-					sleep 3
-					curl -sf -X POST "http://localhost:8888/v1/default/banks" \
-						-H 'Content-Type: application/json' \
-						-d '{"name": "claude-sessions", "description": "Claude Code session memory"}' \
-						2>/dev/null && \
-						info "Created claude-sessions memory bank" || \
-						warn "Memory bank may already exist"
-				fi
-			fi
-		else
-			info "Skipped Hindsight setup (hooks degrade gracefully without it)"
-		fi
-	fi
-else
-	info "Docker not found -- skipping Hindsight (install Docker to enable)"
-fi
-
-# ============================================================================
 # Step 13: Verification
 # ============================================================================
 step "Verifying installation"
@@ -519,10 +527,14 @@ verify() {
 }
 
 verify "Layer 1 (CLAUDE.md)"          "[ -f '$CLAUDE_DIR/CLAUDE.md' ]"
+verify "  @primer.md import"          "grep -q '@primer.md' '$CLAUDE_DIR/CLAUDE.md'"
+verify "  RECALL section"             "grep -q 'RECALL' '$CLAUDE_DIR/CLAUDE.md'"
 verify "Layer 2 (primer.md)"          "[ -f '$CLAUDE_DIR/primer.md' ]"
 verify "  Currently Working On field" "grep -q 'Currently Working On' '$CLAUDE_DIR/primer.md'"
 verify "Layer 3 (session-start.sh)"   "[ -x '$HOOKS_DIR/session-start.sh' ]"
 verify "Layer 3 (post-compact.sh)"    "[ -x '$HOOKS_DIR/post-compact.sh' ]"
+verify "Layer 4 (recall.py)"          "[ -f '$RECALL_DIR/recall.py' ]"
+verify "Layer 4 (sessions.json)"      "[ -f '$RECALL_DIR/sessions.json' ]"
 verify "Layer 4 (session-end.sh)"     "[ -x '$HOOKS_DIR/session-end.sh' ]"
 verify "Gates (pre-action-gate.sh)"   "[ -x '$HOOKS_DIR/pre-action-gate.sh' ]"
 verify "Gates (gates.json)"           "[ -f '$CLAUDE_DIR/gates.json' ]"
@@ -534,13 +546,17 @@ verify "Settings (hooks configured)"  "grep -q 'session-start.sh' '$CLAUDE_DIR/s
 
 echo ""
 
-# Hindsight status
-case "$HINDSIGHT_STATUS" in
-	running)   echo -e "  ${GREEN}[OK]${NC}  Layer 4 (Hindsight): RUNNING" ;;
-	stopped)   echo -e "  ${YELLOW}[!!]${NC}  Layer 4 (Hindsight): STOPPED (run: docker start hindsight)" ;;
-	needs-key) echo -e "  ${YELLOW}[!!]${NC}  Layer 4 (Hindsight): NEEDS API KEY" ;;
-	*)         echo -e "  ${BLUE}[--]${NC}  Layer 4 (Hindsight): SKIPPED" ;;
-esac
+# Recall stats
+if [ -f "$RECALL_DIR/recall.py" ] && [ -f "$RECALL_DIR/sessions.json" ]; then
+	echo -e "  ${GREEN}[OK]${NC}  Layer 4 (Local Recall): ACTIVE"
+	python3 "$RECALL_DIR/recall.py" stats 2>/dev/null | while IFS= read -r line; do
+		echo "         $line"
+	done
+else
+	echo -e "  ${BLUE}[--]${NC}  Layer 4 (Local Recall): NO SESSIONS YET"
+fi
+
+echo ""
 
 # Obsidian status
 if [ -n "$OBSIDIAN_PATH" ]; then
@@ -555,6 +571,12 @@ echo ""
 # Done
 # ============================================================================
 echo -e "${BOLD}${GREEN}Memory Stack v$VERSION installed successfully.${NC}"
+echo ""
+echo "What changed in v1.1:"
+echo "  - Replaced Hindsight (Docker + API) with local hybrid recall"
+echo "  - recall.py: LLM-enriched at write time, fast keyword match at read time"
+echo "  - No Docker, no external APIs, no additional API keys"
+echo "  - CLAUDE.md now includes RECALL section for session-end enrichment"
 echo ""
 echo "Start a new Claude Code session to activate all layers."
 echo ""
